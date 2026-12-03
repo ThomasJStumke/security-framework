@@ -378,7 +378,18 @@ jobs:
           URL: ${{ steps.deploy.outputs.url }}
         run: |
           set -euo pipefail
-          npx --yes "$VERCEL_CLI" promote "$URL" --yes --timeout=5m
+          # Some projects make a `--prod --skip-domain` deploy live straight away, so promote
+          # answers 409 "already the current production deployment". The release worked; don't
+          # fail it, but say the browser check did not gate it.
+          if OUT="$(npx --yes "$VERCEL_CLI" promote "$URL" --yes --timeout=5m 2>&1)"; then
+            echo "$OUT"
+          elif grep -q "already the current production deployment" <<<"$OUT"; then
+            echo "$OUT"
+            echo "::warning::Vercel made this build live at deploy time, before the browser check ran. Check this project's domain settings so builds stay staged until checked."
+          else
+            echo "$OUT"
+            exit 1
+          fi
           echo "Production domains now point at $URL"
 
       - name: Summary
