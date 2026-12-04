@@ -85,9 +85,10 @@ jobs:
   deploy:
     name: Build on homelab, deploy prebuilt to Vercel (${{ inputs.target }})
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    # The homelab job-started hook can wait up to ~55 minutes for the shared
-    # build slot, and that wait counts against this limit.
-    timeout-minutes: 75
+    # The homelab job-started hook can wait up to ~150 minutes for the shared
+    # build slot (a 20+ app staging push queues one build at a time), and that
+    # wait counts against this limit.
+    timeout-minutes: 180
     outputs:
       deployment-url: ${{ steps.deploy.outputs.url }}
       deployment-id: ${{ steps.deploy.outputs.id }}
