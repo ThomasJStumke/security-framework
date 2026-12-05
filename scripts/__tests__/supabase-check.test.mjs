@@ -144,5 +144,20 @@ test("RLS and policies applied in PL/pgSQL loops (execute format ... %I) are rec
   assert.deepEqual(permissive, ["loop_foreach"], "a USING (true) policy written in a loop is still flagged");
 });
 
+test("RLS with no policies is informational, or medium when browser code reads the table", () => {
+  // 2026-12-05: ~50 service-role-only tables showed as High on the Security page although
+  // deny-all is the secure setup. Only a client-side .from("table") makes it worth a look.
+  const findings = run("rls-no-policies");
+  const byTable = Object.fromEntries(
+    findingsMatching(findings, (f) => f.fingerprint && f.title.includes("no policies")).map((f) => [f.metadata.table, f]),
+  );
+  assert.equal(byTable.server_only_log?.severity, "informational", "only *.server.ts reads it");
+  assert.equal(byTable.server_route_only?.severity, "informational", "only a server: { handlers } API route reads it");
+  assert.equal(byTable.server_fn_only?.severity, "informational", "only a createServerFn handler reads it");
+  assert.equal(byTable.widgets?.severity, "medium", "browser code reads it");
+  assert.equal(byTable.widgets.metadata.client_file, "src/lib/widgets.ts");
+  assert.ok(!findings.some((f) => f.severity === "high"), "nothing here is high");
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

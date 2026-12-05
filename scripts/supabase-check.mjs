@@ -87,6 +87,8 @@ function expandTableLoops(sql) {
 }
 
 async function main() {
+  const rlsNoPolicyTables = [];
+  const clientTableReads = new Map(); // table -> first client file that calls .from("table")
   const findings = [];
   const migrationsDir = path.join(repoRoot, "supabase", "migrations");
   // Migration filenames are timestamp-prefixed, so a lexical sort is chronological order —
@@ -183,17 +185,11 @@ async function main() {
       }
       const cmds = policiesByTable.get(table) || new Set();
       if (cmds.size === 0) {
-        findings.push({
-          scanner: "supabase-check",
-          fingerprint: fingerprint(["supabase-rls-no-policies", table]),
-          severity: "high",
-          title: `Table "${table}" has RLS enabled but no policies found`,
-          description: `RLS is enabled on "${table}" but no CREATE POLICY statement was found in scanned migrations, which — unless policies were added outside migrations — means all access is denied by default (fail-closed) or the table is genuinely unreachable.`,
-          security_category: "Supabase/RLS",
-          file_path: file,
-          remediation: "If this table should be readable/writable, add explicit policies. If access is intentionally service-role only, no action needed — verify manually.",
-          metadata: { table },
-        });
+        // RLS on with no policies is deny-all for anon/authenticated: the secure, fail-closed
+        // setup for service-role-only tables. Graded after the client files are read below:
+        // informational, or medium when browser code queries the table (that query is denied,
+        // so it is a likely broken feature rather than an exposure).
+        rlsNoPolicyTables.push({ table, file });
       } else if (!cmds.has("all")) {
         for (const cmd of ["select", "insert", "update", "delete"]) {
           if (!cmds.has(cmd)) {
@@ -259,6 +255,11 @@ async function main() {
     if (isTestFile(rel) || FRAMEWORK_SERVER_ENTRY_PATHS.has(rel)) continue;
     const content = await readFile(file, "utf8").catch(() => "");
     if (isTanStackServerRoute(rel, content)) continue;
+    // TanStack createServerFn handlers (the fleet's *.functions.ts files) are compiled into
+    // server-only output, so their queries run with server credentials, not the browser's.
+    if (!/createServerFn\s*\(/.test(content))
+      for (const m of content.matchAll(/\.from\(\s*["'`](\w+)["'`]\s*\)/g))
+        if (!clientTableReads.has(m[1])) clientTableReads.set(m[1], rel);
     if (/service_role/i.test(content) || /SUPABASE_SERVICE_ROLE_KEY/.test(content)) {
       findings.push({
         scanner: "supabase-check",
@@ -273,6 +274,27 @@ async function main() {
         metadata: {},
       });
     }
+  }
+
+  for (const { table, file } of rlsNoPolicyTables) {
+    const clientFile = clientTableReads.get(table);
+    findings.push({
+      scanner: "supabase-check",
+      fingerprint: fingerprint(["supabase-rls-no-policies", table]),
+      severity: clientFile ? "medium" : "informational",
+      title: clientFile
+        ? `Table "${table}" has RLS enabled but no policies, and browser code reads it`
+        : `Table "${table}" has RLS enabled but no policies found`,
+      description: clientFile
+        ? `RLS is enabled on "${table}" with no CREATE POLICY in scanned migrations, so anon/authenticated requests are denied (fail-closed). "${clientFile}" queries it from code that can run in the browser, so that query will return nothing or fail: a likely broken feature, not an exposure.`
+        : `RLS is enabled on "${table}" but no CREATE POLICY statement was found in scanned migrations. Unless policies were added outside migrations, all anon/authenticated access is denied (fail-closed): the expected setup for a service-role-only table.`,
+      security_category: "Supabase/RLS",
+      file_path: clientFile ?? file,
+      remediation: clientFile
+        ? "Add a policy scoped to the owning user/organization for the operations the browser needs, or move the query into server code (*.server.ts / a server route)."
+        : "No action needed if the table is meant to be service-role only.",
+      metadata: { table, ...(clientFile ? { client_file: clientFile } : {}) },
+    });
   }
 
   await writeOut(findings);
