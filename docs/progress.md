@@ -1,0 +1,10 @@
+# Progress log
+
+Newest entry at the top.
+
+## 2026-12-05: Security page clean-up
+
+- Changed: reusable-vercel-prebuilt waits out a promotion already in progress (035fa26); supabase-check grades RLS-with-no-policies as informational, or medium when browser code reads the table (fba1564); the normalizer drops Semgrep findings under .claude/ (3a2065a).
+- Why: Mission Control's Security page showed 17 critical and 152 high findings across the fleet. Most were outdated dependency versions, stale lockfiles or checker noise rather than real exposures.
+- Decisions: same-major overrides only (no blanket updates; TypeScript stays at 6.0.3, TanStack pins untouched). Fixes that need a new major version under build-time tools (tar 8, zod 4) are accepted risk where the tool does not support them yet.
+- Open: the Security page updates once these commits reach main (production release) and the next scan runs.
