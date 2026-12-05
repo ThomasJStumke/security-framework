@@ -81,9 +81,17 @@ function normalizeGitleaks(report) {
 }
 
 // ---- Semgrep ----
+// Folders of developer tooling that is committed to the repo but never built into or deployed
+// with the app (Claude Code skills/agents/settings). Findings there are about the tool, not the
+// application (2026-12-05: 14 Medium rows on Underdog from .claude/skills/impeccable).
+const NOT_APP_CODE = /^(\.\/)?\.claude\//;
+function isNotAppCode(filePath) {
+  return NOT_APP_CODE.test(filePath || "");
+}
+
 function normalizeSemgrep(report) {
   if (!report?.results) return { findings: [], status: "passed" };
-  const findings = report.results.map((r) => {
+  const findings = report.results.filter((r) => !isNotAppCode(r.path)).map((r) => {
     const meta = r.extra?.metadata || {};
     const sev = meta.severity || r.extra?.severity;
     return {
