@@ -382,7 +382,20 @@ jobs:
           # Some projects make a `--prod --skip-domain` deploy live straight away, so promote
           # answers 409 "already the current production deployment". The release worked; don't
           # fail it, but say the browser check did not gate it.
-          if OUT="$(npx --yes "$VERCEL_CLI" promote "$URL" --yes --timeout=5m 2>&1)"; then
+          # A `--prod` deploy can also still be promoting itself when this step starts, and promote
+          # then answers 409 "A promotion is already pending/in-progress" (team-connect,
+          # 2026-12-05). Wait for that one to finish and ask again: the retry either promotes this
+          # build or reports it is already current.
+          for attempt in 1 2 3 4 5 6; do
+            if OUT="$(npx --yes "$VERCEL_CLI" promote "$URL" --yes --timeout=5m 2>&1)"; then RC=0; else RC=$?; fi
+            if [ "$RC" -ne 0 ] && grep -q "promotion is already pending" <<<"$OUT" && [ "$attempt" -lt 6 ]; then
+              echo "Another promotion is still running (attempt $attempt); waiting 20 s."
+              sleep 20
+              continue
+            fi
+            break
+          done
+          if [ "$RC" -eq 0 ]; then
             echo "$OUT"
           elif grep -q "already the current production deployment" <<<"$OUT"; then
             echo "$OUT"
