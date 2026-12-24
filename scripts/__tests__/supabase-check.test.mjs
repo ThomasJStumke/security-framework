@@ -81,10 +81,12 @@ test("SQL line comments are stripped before matching (narrative CREATE TABLE tex
 });
 
 test("a deliberately public reference-data policy (USING (true)) is still surfaced for human triage, not silently dropped", () => {
+  // 2026-12-25: a SELECT-only USING (true) is how public reference data is published, so it is listed
+  // as informational ("Public read policy") rather than high. Write policies with true stay high (below).
   const findings = run("clean");
-  const permissive = findingsMatching(findings, (f) => f.title.includes("Overly permissive") && f.metadata?.table === "reference_pricing");
+  const permissive = findingsMatching(findings, (f) => f.title.includes("Public read policy") && f.metadata?.table === "reference_pricing");
   assert.equal(permissive.length, 1);
-  assert.equal(permissive[0].severity, "high");
+  assert.equal(permissive[0].severity, "informational");
 });
 
 test("SECURITY DEFINER functions are surfaced for review", () => {
@@ -99,6 +101,13 @@ test("service_role reference in a non-.server.ts client file is flagged critical
   const leak = findingsMatching(findings, (f) => f.title.includes("service-role") && f.file_path?.includes("admin-client.ts"));
   assert.equal(leak.length, 1, `expected exactly one leak finding, got: ${JSON.stringify(findings.map((f) => f.file_path))}`);
   assert.equal(leak[0].severity, "critical");
+});
+
+test("naming the role or env var without reading a key is not flagged; getEnv() reads are", () => {
+  const findings = run("service-role-leak");
+  const leaks = findingsMatching(findings, (f) => f.title.includes("service-role")).map((f) => f.file_path);
+  assert.ok(!leaks.some((p) => p.includes("mentions-only.ts")), `label/SQL mention flagged: ${JSON.stringify(leaks)}`);
+  assert.ok(leaks.some((p) => p.includes("get-env-read.ts")), `getEnv read missed: ${JSON.stringify(leaks)}`);
 });
 
 test("service_role reference in a .server.ts file is NOT flagged (server-only, never bundled client-side)", () => {
@@ -140,8 +149,25 @@ test("RLS and policies applied in PL/pgSQL loops (execute format ... %I) are rec
   const missing = findingsMatching(findings, (f) => f.title.includes("has no") && f.metadata?.command);
   assert.ok(!missing.some((f) => f.metadata.table === "loop_members"), "a FOR ALL policy from a loop covers every command");
   assert.ok(missing.some((f) => f.metadata.table === "loop_readonly" && f.metadata.command === "insert"));
-  const permissive = findingsMatching(findings, (f) => f.title.includes("Overly permissive")).map((f) => f.metadata.table);
+  const permissive = findingsMatching(findings, (f) => f.title.includes("Public read policy")).map((f) => f.metadata.table);
   assert.deepEqual(permissive, ["loop_foreach"], "a USING (true) policy written in a loop is still flagged");
+});
+
+test("schema-qualified tables, open write policies and service_role-only policies are graded correctly", () => {
+  // 2026-12-25: `create table pii.config` was read as a table named "pii" and reported critical.
+  const findings = run("schema-and-roles");
+  const noRls = findingsMatching(findings, (f) => f.title.includes("no RLS"));
+  assert.equal(noRls.length, 2, `got ${JSON.stringify(noRls.map((f) => f.title))}`);
+  const pii = noRls.find((f) => f.metadata.table === "pii.config");
+  assert.equal(pii?.severity, "informational", "a table outside public isn't served by the API by default");
+  const pub = noRls.find((f) => f.metadata.table === "open_table");
+  assert.equal(pub?.severity, "critical", "a public table without RLS is still critical");
+  const open = findingsMatching(findings, (f) => f.title.includes("Overly permissive"));
+  assert.deepEqual(open.map((f) => f.metadata.table), ["guestbook"], "an INSERT WITH CHECK (true) is still high");
+  assert.equal(open[0].severity, "high");
+  const svc = findingsMatching(findings, (f) => f.metadata?.table === "svc_jobs" && /permissive|Public read/.test(f.title));
+  assert.equal(svc.length, 0, "a policy only for service_role opens nothing");
+  assert.ok(!findings.some((f) => f.metadata?.table === "pii"), "no phantom table named after the schema");
 });
 
 test("RLS with no policies is informational, or medium when browser code reads the table", () => {

@@ -86,6 +86,16 @@ function expandTableLoops(sql) {
   return out.length ? `${sql}\n${out.join("\n")}\n` : sql;
 }
 
+// Tables are keyed by bare name in public and as "schema.table" elsewhere. Without the schema, a
+// statement like `create table pii.config` was read as a table called "pii" (2026-12-25: a false
+// critical "Table pii has no RLS" on two repos). Tables outside public aren't served by the API by
+// default, so a missing RLS there is informational rather than critical.
+const tableKey = (schema, table) => {
+  const sc = (schema || "public").toLowerCase();
+  return sc === "public" ? table : `${sc}.${table}`;
+};
+const isPublicTable = (key) => !key.includes(".");
+
 async function main() {
   const rlsNoPolicyTables = [];
   const clientTableReads = new Map(); // table -> first client file that calls .from("table")
@@ -111,22 +121,24 @@ async function main() {
     const securityDefinerFns = [];
 
     const policyStmt =
-      /(create|drop)\s+policy\s+(?:if\s+exists\s+)?(?:"([^"]+)"|(\S+))\s+on\s+(?:public\.)?["`]?(\w+)(?![\w.])["`]?([\s\S]*?);/gi;
+      /(create|drop)\s+policy\s+(?:if\s+exists\s+)?(?:"([^"]+)"|(\S+))\s+on\s+(?:["`]?(\w+)["`]?\.)?["`]?(\w+)(?![\w.])["`]?([\s\S]*?);/gi;
 
     for (const file of sqlFiles) {
       const sql = expandTableLoops(stripSqlComments(await readFile(file, "utf8")));
       const rel = path.relative(repoRoot, file);
 
-      for (const m of sql.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?["`]?(\w+)["`]?/gi)) {
-        tablesCreated.set(m[1], rel);
+      for (const m of sql.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:["`]?(\w+)["`]?\.)?["`]?(\w+)["`]?/gi)) {
+        tablesCreated.set(tableKey(m[1], m[2]), rel);
       }
-      for (const m of sql.matchAll(/alter\s+table\s+(?:public\.)?["`]?(\w+)["`]?\s+enable\s+row\s+level\s+security/gi)) {
-        rlsEnabled.add(m[1]);
+      for (const m of sql.matchAll(
+        /alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:["`]?(\w+)["`]?\.)?["`]?(\w+)["`]?\s+enable\s+row\s+level\s+security/gi,
+      )) {
+        rlsEnabled.add(tableKey(m[1], m[2]));
       }
       for (const m of sql.matchAll(policyStmt)) {
         const verb = m[1].toLowerCase();
         const name = (m[2] ?? m[3] ?? "").toLowerCase();
-        const table = m[4];
+        const table = tableKey(m[4], m[5]);
         if (!livePoliciesByTable.has(table)) livePoliciesByTable.set(table, new Map());
         const tablePolicies = livePoliciesByTable.get(table);
 
@@ -135,10 +147,15 @@ async function main() {
           continue;
         }
 
-        const body = (m[5] ?? "").toLowerCase();
+        const body = (m[6] ?? "").toLowerCase();
         const cmdMatch = body.match(/for\s+(select|insert|update|delete|all)/);
         const cmd = cmdMatch ? cmdMatch[1] : "all";
-        const permissive = /using\s*\(\s*true\s*\)/.test(body) || /with\s+check\s*\(\s*true\s*\)/.test(body);
+        // A policy only for service_role (which bypasses RLS anyway) opens nothing to clients.
+        const rolesMatch = body.match(/\bto\s+([\w\s,"]+?)(?=\s+(?:using|with)\b|$)/);
+        const roles = rolesMatch ? rolesMatch[1].split(",").map((r) => r.replace(/"/g, "").trim()) : ["public"];
+        const serviceOnly = roles.length > 0 && roles.every((r) => r === "service_role");
+        const permissive =
+          !serviceOnly && (/using\s*\(\s*true\s*\)/.test(body) || /with\s+check\s*\(\s*true\s*\)/.test(body));
         tablePolicies.set(name || `${cmd}:${tablePolicies.size}`, { cmd, permissive, rel });
       }
       for (const m of sql.matchAll(/create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?["`]?(\w+)["`]?[\s\S]{0,500}?security\s+definer/gi)) {
@@ -151,7 +168,21 @@ async function main() {
       const cmds = new Set();
       for (const [, policy] of tablePolicies) {
         cmds.add(policy.cmd);
-        if (policy.permissive) {
+        if (policy.permissive && policy.cmd === "select") {
+          // USING (true) for SELECT is how public reference data (species lists, price tables, public
+          // listings) is published. Worth a look, but not a hole by itself: writes stay protected.
+          findings.push({
+            scanner: "supabase-check",
+            fingerprint: fingerprint(["supabase-public-read-policy", table, policy.rel]),
+            severity: "informational",
+            title: `Public read policy on "${table}"`,
+            description: `A currently-live SELECT policy on "${table}" uses USING (true): every row is readable by the roles it applies to. Expected for public reference data; confirm the table holds nothing personal.`,
+            security_category: "Supabase/RLS",
+            file_path: policy.rel,
+            remediation: "No action if the table is public reference data. Otherwise scope the policy to the owning user/organization.",
+            metadata: { table, command: policy.cmd },
+          });
+        } else if (policy.permissive) {
           findings.push({
             scanner: "supabase-check",
             fingerprint: fingerprint(["supabase-permissive-policy", table, policy.cmd, policy.rel]),
@@ -170,11 +201,14 @@ async function main() {
 
     for (const [table, file] of tablesCreated) {
       if (!rlsEnabled.has(table)) {
+        const exposed = isPublicTable(table);
         findings.push({
           scanner: "supabase-check",
           fingerprint: fingerprint(["supabase-no-rls", table]),
-          severity: "critical",
-          title: `Table "${table}" has no RLS enabled`,
+          severity: exposed ? "critical" : "informational",
+          title: exposed
+            ? `Table "${table}" has no RLS enabled`
+            : `Table "${table}" has no RLS enabled (schema not served by the API by default)`,
           description: `No "ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY" was found across scanned migrations. If this table is reachable by the anon or authenticated Postgres role, its rows may be fully readable/writable by any client holding the anon key.`,
           security_category: "Supabase/RLS",
           file_path: file,
@@ -245,6 +279,9 @@ async function main() {
     /^src\/routes\/api\//.test(relPath) &&
     /createFileRoute\(/.test(content) &&
     /server:\s*\{\s*handlers:\s*\{/.test(content);
+  const readsServiceRoleKey = (content) =>
+    /(?:process\.env|import\.meta\.env|Deno\.env\.get\(|getEnv\(|\benv\??\.?\[?)\s*\.?\[?\s*["'`]?\w*SERVICE_ROLE\w*/i.test(content) ||
+    /\bsb_secret_[A-Za-z0-9_-]{16,}/.test(content);
   const srcDir = path.join(repoRoot, "src");
   const clientFiles = await walk(
     srcDir,
@@ -260,7 +297,10 @@ async function main() {
     if (!/createServerFn\s*\(/.test(content))
       for (const m of content.matchAll(/\.from\(\s*["'`](\w+)["'`]\s*\)/g))
         if (!clientTableReads.has(m[1])) clientTableReads.set(m[1], rel);
-    if (/service_role/i.test(content) || /SUPABASE_SERVICE_ROLE_KEY/.test(content)) {
+    // Flag code that reads a service-role key (from any env API) or contains a secret key itself. A bare
+    // mention isn't enough: the env var's name as a label in a settings screen, or 'service_role' as a
+    // role name inside a SQL/log query string, exposes nothing (2026-12-25: four false criticals in MC).
+    if (readsServiceRoleKey(content)) {
       findings.push({
         scanner: "supabase-check",
         fingerprint: fingerprint(["supabase-service-role-in-client", path.relative(repoRoot, file)]),
