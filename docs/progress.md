@@ -2,6 +2,11 @@
 
 Newest entry at the top.
 
+## 2026-12-25 — supabase-check accuracy
+
+**What changed**
+- d359be5: non-public schema tables keyed schema.table (informational without RLS); service_role-only policies not counted as permissive; SELECT USING (true) is informational "Public read policy" (writes with true stay high); service-role key flagged only for real env reads or sb_secret_ literals. 15/15 tests.
+
 ## 2026-12-05: Security page clean-up
 
 - Changed: reusable-vercel-prebuilt waits out a promotion already in progress (035fa26); supabase-check grades RLS-with-no-policies as informational, or medium when browser code reads the table (fba1564); the normalizer drops Semgrep findings under .claude/ (3a2065a).
