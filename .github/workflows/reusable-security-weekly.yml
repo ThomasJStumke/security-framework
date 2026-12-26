@@ -385,10 +385,27 @@ jobs:
             exit 1
           fi
         continue-on-error: true
+      # Vercel's automatic protection can challenge the scanner partway: every request after that gets
+      # the challenge page, not the app, and Nuclei still finishes "clean" (seen fleet-wide 2026-12-25,
+      # about 20 seconds into each scan). A challenge outlasts the scan (10 minutes against ~5), so one
+      # plain request straight afterwards shows it. The marker makes the normalizer report the scan as
+      # incomplete instead of passed.
+      - name: Check whether the host challenged the scan
+        if: ${{ !cancelled() }}
+        env:
+          SCAN_URL: ${{ inputs.scan-url }}
+        run: |
+          mkdir -p .security-reports
+          if curl -sS -o /dev/null -D - --max-time 30 "$SCAN_URL" | grep -qiE '^x-vercel-mitigated: *(challenge|deny)'; then
+            echo "blocked" > .security-reports/nuclei.blocked
+            echo "::warning::Vercel challenged this scan, so most Nuclei checks never reached the app. Reported as incomplete."
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: security-nuclei
-          path: .security-reports/nuclei.jsonl
+          path: |
+            .security-reports/nuclei.jsonl
+            .security-reports/nuclei.blocked
           retention-days: 90
           if-no-files-found: ignore
 
@@ -457,7 +474,7 @@ jobs:
           path: .security-reports-raw
       - run: |
           mkdir -p .security-reports
-          find .security-reports-raw -type f \( -name "*.json" -o -name "*.jsonl" -o -name "*.xml" -o -name "*.manager" \) -exec cp {} .security-reports/ \;
+          find .security-reports-raw -type f \( -name "*.json" -o -name "*.jsonl" -o -name "*.xml" -o -name "*.manager" -o -name "*.blocked" \) -exec cp {} .security-reports/ \;
           ls -la .security-reports
       - env:
           REPORTS_DIR: .security-reports
