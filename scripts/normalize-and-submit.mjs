@@ -418,6 +418,19 @@ function missingControlFinding(scannerName, appId) {
   };
 }
 
+// The scanner ran, but the host's bot protection answered it instead of the app (see the "Check whether
+// the host challenged the scan" workflow step). Same fingerprint as a missing control on purpose: either
+// way this scan did not cover the app, and one open finding per scanner is enough.
+function blockedScanFinding(scannerName, appId) {
+  return {
+    ...missingControlFinding(scannerName, appId),
+    title: `Security scan incomplete: ${scannerName} was challenged by the host`,
+    description: `Vercel's automatic protection challenged the ${scannerName} scan, so most of its requests got the challenge page instead of the app. Few or no findings from this run does not mean the app is clean.`,
+    remediation: `Allow the scanner's address through Vercel's protection for this project (vercel firewall system-bypass), then run the scan again.`,
+    metadata: { kind: "blocked-scan", scanner: scannerName },
+  };
+}
+
 async function main() {
   const files = await readdir(REPORTS_DIR).catch(() => []);
   const scannerResults = [];
@@ -491,8 +504,13 @@ async function main() {
   if (files.includes("nuclei.jsonl")) {
     const raw = await readFile(path.join(REPORTS_DIR, "nuclei.jsonl"), "utf8").catch(() => "");
     const { findings, status } = normalizeNuclei(raw);
-    scannerResults.push({ scanner: "nuclei", status });
+    const blocked = files.includes("nuclei.blocked");
+    scannerResults.push({ scanner: "nuclei", status: blocked ? "failed" : status });
     allFindings.push(...findings);
+    if (blocked) allFindings.push(blockedScanFinding("nuclei", appId));
+  } else if (files.includes("nuclei.blocked")) {
+    scannerResults.push({ scanner: "nuclei", status: "failed" });
+    allFindings.push(blockedScanFinding("nuclei", appId));
   } else if (scanUrlConfigured && nucleiEnabled) {
     recordMissing("nuclei");
   }

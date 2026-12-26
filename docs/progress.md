@@ -2,6 +2,12 @@
 
 Newest entry at the top.
 
+## 2026-12-26: challenged Nuclei scans are reported as incomplete
+
+- Changed: after Nuclei, one request checks whether Vercel is challenging the scanner. If so, the scan is submitted as failed with one "scan incomplete" finding instead of passing.
+- Why: on 2026-12-25 Vercel challenged the homelab about 20 seconds into the Fin Tracker scan, and the same pattern showed on 13 other sites, yet the runs were green.
+- Open: until the homelab address is allowed through Vercel's protection on each scanned project, expect one high "scan incomplete" finding per app. ZAP is not covered by this check.
+
 ## 2026-12-25 — supabase-check accuracy
 
 **What changed**
