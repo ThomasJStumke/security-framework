@@ -2,6 +2,12 @@
 
 Newest entry at the top.
 
+## 2026-12-26: accepted "Cross-Domain Misconfiguration" findings stay accepted
+
+- Changed: ZAP's rule 10098 (Access-Control-Allow-Origin: *) gets one identity per site when every address it lists is a static file. A page or API route in the list is reported instead, with its own identity.
+- Why: Vercel sends the header on static files, and build file names change, so each release made a "new" finding (9 apps open on 2026-12-26 after being accepted before).
+- Open: identities change once, so each app shows it one last time after its next scan. Accept it there and it stays.
+
 ## 2026-12-26: challenged Nuclei scans are reported as incomplete
 
 - Changed: after Nuclei, one request checks whether Vercel is challenging the scanner. If so, the scan is submitted as failed with one "scan incomplete" finding instead of passing.

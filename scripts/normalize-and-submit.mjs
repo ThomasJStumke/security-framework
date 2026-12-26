@@ -353,6 +353,35 @@ function normalizeSupabase(report) {
 // target's own entry can land at any index. Match it by hostname against SCAN_URL rather than
 // assuming site[0]; falling back to site[0] silently reported an unrelated third-party host's
 // (typically clean) results as if they were the target's own scan.
+// ZAP 10098, "Cross-Domain Misconfiguration" (Access-Control-Allow-Origin: *). Vercel sends that header
+// on every static file, and build file names change with each build, so the file ZAP happens to list
+// first made it a new finding after every release, however often it had been accepted.
+const ZAP_CORS_PLUGIN = "10098";
+const STATIC_FILE = /\.(m?js|css|map|woff2?|ttf|otf|png|jpe?g|gif|svg|webp|avif|ico)$/i;
+
+function isStaticFile(uri) {
+  try {
+    return STATIC_FILE.test(new URL(uri).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The address a ZAP alert is reported and identified by. For the CORS rule: anything that is not a
+ * static file (a page, an API route) comes first and keeps its own identity, so accepting the
+ * static-file finding never hides a real one. Only when every address is a static file do they share
+ * one identity per site. All other rules are unchanged.
+ */
+function zapLocation(alert) {
+  const uris = (alert.instances ?? []).map((i) => i?.uri).filter(Boolean);
+  if (String(alert.pluginid) !== ZAP_CORS_PLUGIN || uris.length === 0)
+    return { instance: alert.instances?.[0], identity: uris[0] };
+  const instance = alert.instances.find((i) => i?.uri && !isStaticFile(i.uri));
+  if (instance) return { instance, identity: instance.uri };
+  return { instance: alert.instances[0], identity: `${new URL(uris[0]).origin}/[static files]` };
+}
+
 function normalizeZap(report) {
   const sites = report?.site;
   if (!Array.isArray(sites) || sites.length === 0) return { findings: [], status: "passed" };
@@ -381,23 +410,26 @@ function normalizeZap(report) {
   const alerts = targetSite?.alerts;
   if (!Array.isArray(alerts)) return { findings: [], status: "passed" };
   const riskMap = { 3: "high", 2: "medium", 1: "low", 0: "informational" };
-  const findings = alerts.map((a) => ({
-    scanner: "zap",
-    external_finding_id: a.pluginid,
-    fingerprint: fingerprint(["zap", a.pluginid, a.instances?.[0]?.uri]),
-    severity: riskMap[a.riskcode] || "informational",
-    original_severity: a.riskdesc,
-    confidence: a.confidence,
-    title: a.alert || a.name,
-    description: a.desc,
-    security_category: "API Security",
-    cwe: a.cweid ? `CWE-${a.cweid}` : null,
-    owasp_category: a.wascid ? `WASC-${a.wascid}` : null,
-    endpoint: a.instances?.[0]?.uri,
-    evidence: (a.instances?.[0]?.evidence || "").slice(0, 500),
-    remediation: a.solution,
-    metadata: { reference: a.reference },
-  }));
+  const findings = alerts.map((a) => {
+    const { instance, identity } = zapLocation(a);
+    return {
+      scanner: "zap",
+      external_finding_id: a.pluginid,
+      fingerprint: fingerprint(["zap", a.pluginid, identity]),
+      severity: riskMap[a.riskcode] || "informational",
+      original_severity: a.riskdesc,
+      confidence: a.confidence,
+      title: a.alert || a.name,
+      description: a.desc,
+      security_category: "API Security",
+      cwe: a.cweid ? `CWE-${a.cweid}` : null,
+      owasp_category: a.wascid ? `WASC-${a.wascid}` : null,
+      endpoint: instance?.uri,
+      evidence: (instance?.evidence || "").slice(0, 500),
+      remediation: a.solution,
+      metadata: { reference: a.reference },
+    };
+  });
   return { findings, status: findings.length ? "findings" : "passed" };
 }
 
