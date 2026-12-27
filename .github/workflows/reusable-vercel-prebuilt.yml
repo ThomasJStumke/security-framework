@@ -145,7 +145,12 @@ jobs:
       # package manager from the lockfile, so Bun must be on the runner's PATH.
       - name: Set up Bun (bun.lock projects)
         if: ${{ hashFiles('bun.lock', 'bun.lockb') != '' }}
+        # Straight from GitHub: the default goes through bun.sh, which answered 502 for hours on
+        # 2026-12-27 and failed every job. Linux x64 only, like the homelab runners.
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2
+        timeout-minutes: 5
+        with:
+          bun-download-url: https://github.com/oven-sh/bun/releases/latest/download/bun-linux-x64.zip
 
       - name: Pull Vercel project settings and environment variables
         env:

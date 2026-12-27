@@ -2,6 +2,12 @@
 
 Newest entry at the top.
 
+## 2026-12-27: Bun comes straight from GitHub
+
+- Changed: the performance and homelab deploy workflows download Bun from its GitHub release, with a 5-minute limit on that step.
+- Why: `setup-bun` at our pinned version goes through bun.sh, which answered 502 on 2026-12-27. Every daily performance job failed after about 15 minutes, each holding the shared build slot, and homelab releases would have failed the same way.
+- Note: the 2026-12-26 cancellations had another cause (a leftover `adb` process held the build slot), fixed that morning in unity-bridge-core.
+
 ## 2026-12-26: accepted "Cross-Domain Misconfiguration" findings stay accepted
 
 - Changed: ZAP's rule 10098 (Access-Control-Allow-Origin: *) gets one identity per site when every address it lists is a static file. A page or API route in the list is reported instead, with its own identity.
