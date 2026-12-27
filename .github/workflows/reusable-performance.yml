@@ -54,7 +54,8 @@ jobs:
   performance:
     name: Collect + submit performance signals
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    timeout-minutes: 30
+    # Waiting for the homelab's shared build slot (up to 150 minutes) counts against this.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -63,7 +64,12 @@ jobs:
           repository: ThomasJStumke/security-framework
           path: .perf-framework
 
+      # Straight from GitHub: the default goes through bun.sh, which answered 502 for hours on
+      # 2026-12-27 and failed every job. Linux x64 only, like the homelab runners.
       - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2
+        timeout-minutes: 5
+        with:
+          bun-download-url: https://github.com/oven-sh/bun/releases/latest/download/bun-linux-x64.zip
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
