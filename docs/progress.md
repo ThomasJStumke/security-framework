@@ -6,6 +6,7 @@ Newest entry at the top.
 
 - Changed: the performance and homelab deploy workflows download Bun from its GitHub release, with a 5-minute limit on that step.
 - Why: `setup-bun` at our pinned version goes through bun.sh, which answered 502 on 2026-12-27. Every daily performance job failed after about 15 minutes, each holding the shared build slot, and homelab releases would have failed the same way.
+- Changed: the performance job may take 180 minutes (was 30), because waiting for the shared build slot (up to 150 minutes) counts against it.
 - Note: the 2026-12-26 cancellations had another cause (a leftover `adb` process held the build slot), fixed that morning in unity-bridge-core.
 
 ## 2026-12-26: accepted "Cross-Domain Misconfiguration" findings stay accepted

@@ -54,7 +54,8 @@ jobs:
   performance:
     name: Collect + submit performance signals
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    timeout-minutes: 30
+    # Waiting for the homelab's shared build slot (up to 150 minutes) counts against this.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
