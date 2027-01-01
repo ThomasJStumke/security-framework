@@ -31,11 +31,13 @@ const CORS = "10098";
 const first = run(CORS, ["/assets/index-BMJB-2cX.js", "/favicon.ico"]);
 assert.equal(first.fingerprint, run(CORS, ["/assets/rolldown-runtime-Dl_DZoUm.js"]).fingerprint);
 assert.equal(first.endpoint, `${SITE}/assets/index-BMJB-2cX.js`);
+// robots.txt and the web app manifest are public files too
+assert.equal(first.fingerprint, run(CORS, ["/robots.txt", "/manifest.webmanifest"]).fingerprint);
 // another site is another finding
 assert.notEqual(first.fingerprint, run(CORS, ["/favicon.ico"], "https://other.example.com").fingerprint);
 // an API route or page is never folded into it, wherever it is in the list
 for (const route of ["/api/people", "/auth", "/api/export.json", "/"]) {
-  const f = run(CORS, ["/assets/index-BMJB-2cX.js", route]);
+  const f = run(CORS, ["/robots.txt", "/assets/index-BMJB-2cX.js", route]);
   assert.notEqual(f.fingerprint, first.fingerprint);
   assert.equal(f.endpoint, SITE + route);
   assert.equal(f.evidence, `evidence ${route}`);

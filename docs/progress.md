@@ -2,6 +2,11 @@
 
 Newest entry at the top.
 
+## 2027-01-01: robots.txt and web manifests count as static files
+
+- Changed: for ZAP's rule 10098, `.txt` and `.webmanifest` are static files like images and scripts.
+- Why: 17 apps showed a medium finding for `robots.txt` or the app manifest. Listed first, those files could also hide a page or API route with the same header.
+
 ## 2026-12-27: Bun comes straight from GitHub
 
 - Changed: the performance and homelab deploy workflows download Bun from its GitHub release, with a 5-minute limit on that step.

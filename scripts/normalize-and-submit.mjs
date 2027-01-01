@@ -357,7 +357,7 @@ function normalizeSupabase(report) {
 // on every static file, and build file names change with each build, so the file ZAP happens to list
 // first made it a new finding after every release, however often it had been accepted.
 const ZAP_CORS_PLUGIN = "10098";
-const STATIC_FILE = /\.(m?js|css|map|woff2?|ttf|otf|png|jpe?g|gif|svg|webp|avif|ico)$/i;
+const STATIC_FILE = /\.(m?js|css|map|woff2?|ttf|otf|png|jpe?g|gif|svg|webp|avif|ico|txt|webmanifest)$/i;
 
 function isStaticFile(uri) {
   try {
